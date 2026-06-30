@@ -1,0 +1,99 @@
+---
+# ==============================================================================
+# PHASE 1: Pre-install setup on node1 to act as a temporary Load Balancer
+# ==============================================================================
+- hosts: node1
+  become: true
+  gather_facts: false
+  tasks:
+    - name: "Ensure VIP 172.16.1.100 is assigned to ens33"
+      ansible.builtin.command:
+        cmd: ip addr add 172.16.1.100/24 dev ens33
+      register: vip_output
+      failed_when: false
+      changed_when: "'File exists' not in vip_output.stderr"
+
+    - name: "Ensure socat package is present"
+      ansible.builtin.package:
+        name: socat
+        state: present
+
+    - name: "Kill any active socat process"
+      ansible.builtin.shell:
+        cmd: pkill -f "socat TCP-LISTEN:8443"
+      failed_when: false
+
+    - name: "Launch background socat bridge for port 8443"
+      ansible.builtin.shell:
+        cmd: nohup socat TCP-LISTEN:8443,fork,reuseaddr TCP:127.0.0.1:6443 > /dev/null 2>&1 &
+      async: 10
+      poll: 0
+
+# ==============================================================================
+# PHASE 2: Flush stale firewall rules on other control planes
+# ==============================================================================
+- hosts: node2,node3
+  become: true
+  gather_facts: false
+  tasks:
+    - name: "Flush stale iptables REDIRECT rules"
+      ansible.builtin.iptables:
+        table: nat
+        chain: "{{ item }}"
+        protocol: tcp
+        destination_port: 8443
+        jump: REDIRECT
+        to_ports: 6443
+        state: absent
+      loop: [ 'PREROUTING', 'OUTPUT' ]
+      failed_when: false
+
+    - name: "Flush stale ip6tables REDIRECT rules"
+      ansible.builtin.command:
+        cmd: ip6tables -t nat -D OUTPUT -p tcp --dport 8443 -j REDIRECT --to-ports 6443
+      failed_when: false
+
+# ==============================================================================
+# PHASE 3: Import official Kubespray cluster deployment
+# ==============================================================================
+- import_playbook: ../../cluster.yml
+
+# ==============================================================================
+# PHASE 4: Post-install setup to replace temporary socat with production HAProxy
+# ==============================================================================
+- hosts: kube_control_plane
+  become: true
+  gather_facts: false
+  tasks:
+    - name: "Terminate temporary socat process on node1"
+      ansible.builtin.shell:
+        cmd: pkill -f "socat TCP-LISTEN:8443"
+      failed_when: false
+      when: inventory_hostname == 'node1'
+
+    - name: "Ensure production HAProxy package is present"
+      ansible.builtin.package:
+        name: haproxy
+        state: present
+
+    - name: "Configure production HAProxy configuration routing"
+      ansible.builtin.blockinfile:
+        path: /etc/haproxy/haproxy.cfg
+        block: |
+          frontend k8s_apiserver_front
+              bind *:8443
+              mode tcp
+              option tcplog
+              default_backend k8s_apiserver_back
+
+          backend k8s_apiserver_back
+              mode tcp
+              option tcp-check
+              balance roundrobin
+              server local_apiserver 127.0.0.1:6443 check
+
+    - name: "Ensure HAProxy service is enabled and running"
+      ansible.builtin.systemd:
+        name: haproxy
+        state: restarted
+        enabled: true

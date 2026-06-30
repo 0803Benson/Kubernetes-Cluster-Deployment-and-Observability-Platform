@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: nycu-na
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: nycu-na-quota
+  namespace: nycu-na
+spec:
+  hard:
+    pods: "20"
+    requests.cpu: "500m"
+    limits.cpu: "1"
+    requests.memory: "400Mi"
+    limits.memory: "640Mi"

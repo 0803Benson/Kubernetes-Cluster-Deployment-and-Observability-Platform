@@ -1,0 +1,18 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: traefik-rules
+  namespace: monitoring
+  labels:
+    release: prometheus
+spec:
+  groups:
+    - name: traefik.rules
+      rules:
+        - alert: Traefik404TooHigh
+          expr: sum(increase(traefik_entrypoint_requests_total{code="404"}[5m])) > 100
+          labels:
+            severity: warning
+          annotations:
+            summary: "Traefik 404 errors too high"
+            description: "Traefik has more than 100 404 errors in the last 5 minutes"

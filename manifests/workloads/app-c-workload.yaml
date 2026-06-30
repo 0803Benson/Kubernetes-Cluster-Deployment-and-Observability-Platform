@@ -1,0 +1,123 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config
+  namespace: nycu-na
+data:
+  # 1. Align with ConfigMap requirements
+  APP_ENV: "production"
+  nginx.conf: |
+    server {
+        listen       80;
+        listen  [::]:80;
+        server_name  localhost;
+
+        location / {
+            root   /usr/share/nginx/html;
+            index  index.html index.htm;
+        }
+
+        # Custom 404 response required by the prompt
+        error_page 404 /404.html;
+        location = /404.html {
+            return 404 "NA: page not found";
+        }
+    }
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: app-secret
+  namespace: nycu-na
+type: Opaque
+# 2. Align with Secret plaintext values
+stringData:
+  username: "nasaadmin"
+  password: "s3cr3t!nasA"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: app-c
+  namespace: nycu-na
+  labels:
+    app: app-c
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: app-c
+  template:
+    metadata:
+      labels:
+        app: app-c
+    spec:
+      containers:
+        - name: main
+          image: nginx:1.25
+          ports:
+            - containerPort: 80
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "60Mi"
+            limits:
+              cpu: "200m"
+              memory: "120Mi"
+          # 3. Inject environment variables from secret keys
+          env:
+            - name: APP_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: app-secret
+                  key: username
+            - name: APP_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: app-secret
+                  key: password
+          # 4. Volume Mounts Configuration
+          volumeMounts:
+            - name: config-volume
+              mountPath: /etc/nginx/conf.d/default.conf
+              subPath: nginx.conf
+            - name: secret-volume
+              mountPath: /etc/app-secret
+              readOnly: true
+          # Health Check
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 80
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            failureThreshold: 3
+            successThreshold: 1
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 80
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+      volumes:
+        - name: config-volume
+          configMap:
+            name: app-config
+        - name: secret-volume
+          secret:
+            secretName: app-secret
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: app-c-svc
+  namespace: nycu-na
+spec:
+  type: ClusterIP
+  selector:
+    app: app-c
+  ports:
+    - port: 5678
+      targetPort: 80

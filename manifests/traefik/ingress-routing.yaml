@@ -1,0 +1,39 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: lab2-ingress
+  namespace: nycu-na
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts:
+        - lab2.nasa
+      secretName: lab2-tls
+  rules:
+    - host: lab2.nasa          # ← 補上 host
+      http:
+        paths:
+          - path: /error
+            pathType: Prefix
+            backend:
+              service:
+                name: app-c-svc
+                port:
+                  number: 5678
+          - path: /whoami
+            pathType: Prefix
+            backend:
+              service:
+                name: app-b-svc
+                port:
+                  number: 1234
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: app-a-svc
+                port:
+                  number: 6666

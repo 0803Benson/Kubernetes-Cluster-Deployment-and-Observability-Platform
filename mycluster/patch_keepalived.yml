@@ -1,0 +1,58 @@
+---
+- hosts: kube_control_plane
+  become: true
+  gather_facts: true  # detect machines' hostname
+  tasks:
+    - name: "Allow HAProxy to bind to non-local IP addresses (VIP)"
+      ansible.posix.sysctl:
+        name: net.ipv4.ip_nonlocal_bind
+        value: '1'
+        sysctl_set: yes
+        state: present
+        reload: yes
+
+    - name: "Install Keepalived package via apt"
+      ansible.builtin.apt:
+        name: keepalived
+        state: present
+        update_cache: yes
+
+    - name: "Dynamically configure Keepalived per node"
+      ansible.builtin.copy:
+        dest: /etc/keepalived/keepalived.conf
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          vrrp_script check_haproxy {
+              script "/usr/bin/killall -0 haproxy"
+              interval 2
+              weight 2
+          }
+
+          vrrp_instance VI_1 {
+              state {{ 'MASTER' if inventory_hostname == 'node1' else 'BACKUP' }}
+              interface ens33
+              virtual_router_id 51
+              priority {{ 101 if inventory_hostname == 'node1' else (100 if inventory_hostname == 'node2' else 99) }}
+              advert_int 1
+              
+              authentication {
+                  auth_type PASS
+                  auth_pass nasa_k8s_secret
+              }
+              
+              virtual_ipaddress {
+                  172.16.1.100/24 dev ens33 label ens33:vip
+              }
+              
+              track_script {
+                  check_haproxy
+              }
+          }
+
+    - name: "Ensure Keepalived service is enabled and restarted"
+      ansible.builtin.systemd:
+        name: keepalived
+        state: restarted
+        enabled: true

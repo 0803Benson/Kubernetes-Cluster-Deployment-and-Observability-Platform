@@ -1,0 +1,100 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: app-b
+  namespace: nycu-na
+  labels:
+    app: app-b
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: app-b
+  template:
+    metadata:
+      labels:
+        app: app-b
+    spec:
+      # Ensure pods are scheduled on different nodes
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchExpressions:
+                  - key: app
+                    operator: In
+                    values:
+                      - app-b
+              topologyKey: "kubernetes.io/hostname"
+      containers:
+        - name: main
+          image: traefik/whoami:v1.9.0
+          ports:
+            - containerPort: 80
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "40Mi"
+            limits:
+              cpu: "100m"
+              memory: "80Mi"
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 80
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            failureThreshold: 3
+            successThreshold: 1
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 80
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+        - name: datetime-writer
+          image: busybox:1.36
+          # Continuously append current datetime to /opt/datetime.txt
+          command: ["/bin/sh", "-c", "while true; do date >> /opt/datetime.txt; sleep 1; done"]
+          volumeMounts:
+            - name: shared-data
+              mountPath: /opt
+          resources:
+            requests:
+              cpu: "10m"
+              memory: "20Mi"
+            limits:
+              cpu: "50m"
+              memory: "40Mi"
+        - name: datetime-follower
+          image: busybox:1.36
+          # Continuously tail /opt/datetime.txt
+          command: ["/bin/sh", "-c", "tail -f /opt/datetime.txt"]
+          volumeMounts:
+            - name: shared-data
+              mountPath: /opt
+          resources:
+            requests:
+              cpu: "10m"
+              memory: "20Mi"
+            limits:
+              cpu: "50m"
+              memory: "40Mi"
+      volumes:
+        - name: shared-data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: app-b-svc
+  namespace: nycu-na
+spec:
+  type: ClusterIP
+  selector:
+    app: app-b
+  ports:
+    - port: 1234
+      targetPort: 80

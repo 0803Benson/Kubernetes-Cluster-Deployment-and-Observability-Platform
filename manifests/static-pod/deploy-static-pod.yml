@@ -1,0 +1,22 @@
+- name: Deploy Static Pod to Control Plane
+  hosts: kube_control_plane
+  become: yes
+  tasks:
+    - name: Create hello-static pod manifest
+      copy:
+        dest: /etc/kubernetes/manifests/hello-static.yaml
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          apiVersion: v1
+          kind: Pod
+          metadata:
+            name: hello-static
+            namespace: kube-system
+          spec:
+            containers:
+              - name: hello-static-container
+                image: docker.io/testcontainers/helloworld:1.3.0
+                ports:
+                  - containerPort: 80
